@@ -1,4 +1,50 @@
-- name: Package Magisk Module
+name: Build AxionFx APK & Magisk Module
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;35.0.0 ndk;27.0.12077973 cmake;3.22.1'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Release APK & Native Library
+        run: gradle :app:assembleRelease
+
+      - name: Sign APK
+        run: |
+          APK_UNSIGNED=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias axionfx -storepass android -keypass android \
+            -dname "CN=AxionFx, OU=Android, O=Axion, L=Unknown, S=Unknown, C=US"
+          $ANDROID_HOME/build-tools/35.0.0/zipalign -v -p 4 "$APK_UNSIGNED" AxionFx-aligned.apk
+          $ANDROID_HOME/build-tools/35.0.0/apksigner sign --ks release.jks --ks-pass pass:android \
+            --key-pass pass:android --out AxionFx.apk AxionFx-aligned.apk
+
+      - name: Package Magisk Module
         run: |
           mkdir -p magisk_build/META-INF/com/google/android
           mkdir -p magisk_build/system/priv-app/AxionFx
@@ -11,7 +57,7 @@
             cp app/privapp-permissions-axionfx.xml magisk_build/system/etc/permissions/
           fi
 
-          # 2. Copy compiled native audio effect library (.so) to vendor/lib64/soundfx
+          # 2. Copy compiled native audio effect library (.so)
           SO_FILE=$(find app/build/intermediates/cmake/release/obj/arm64-v8a -name "*.so" | head -n 1)
           SO_NAME=$(basename "$SO_FILE")
           if [ -n "$SO_FILE" ]; then
@@ -28,8 +74,7 @@
           description=AxionFx DSP Audio Effect Engine & App
           EOF
 
-          # 4. Create post-fs-data.sh to dynamically patch audio_effects.xml at boot
-          # NOTE: Replace the UUID below with the exact Effect UUID from your C++ descriptor
+          # 4. Create post-fs-data.sh to dynamically register the soundfx library in audio_effects.xml
           cat << EOF > magisk_build/post-fs-data.sh
           #!/system/bin/sh
           MODDIR=\${0%/*}
@@ -47,12 +92,10 @@
               mkdir -p "\$(dirname "\$TARGET")"
               cp -f "\$CFG" "\$TARGET"
 
-              # Inject <library> entry if missing
               if ! grep -q "name=\"\$LIB_NAME\"" "\$TARGET"; then
                 sed -i "s|<libraries>|<libraries>\n        <library name=\"\$LIB_NAME\" path=\"\$LIB_FILE\"/>|" "\$TARGET"
               fi
 
-              # Inject <effect> entry if missing
               if ! grep -q "name=\"\$EFFECT_NAME\"" "\$TARGET"; then
                 sed -i "s|<effects>|<effects>\n        <effect name=\"\$EFFECT_NAME\" library=\"\$LIB_NAME\" uuid=\"\$EFFECT_UUID\"/>|" "\$TARGET"
               fi
@@ -61,7 +104,7 @@
           EOF
           chmod 0755 magisk_build/post-fs-data.sh
 
-          # 5. Create Magisk update-binary & updater-script
+          # 5. Fetch Magisk module installer binary
           curl -fsSL https://raw.githubusercontent.com/topjohnwu/Magisk/master/scripts/module_installer.sh \
             -o magisk_build/META-INF/com/google/android/update-binary
           echo "#MAGISK" > magisk_build/META-INF/com/google/android/updater-script
@@ -70,3 +113,11 @@
           cd magisk_build
           zip -r9 ../AxionFx-Magisk.zip .
           cd ..
+
+      - name: Upload Magisk Module & APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AxionFx-Release
+          path: |
+            AxionFx.apk
+            AxionFx-Magisk.zip
