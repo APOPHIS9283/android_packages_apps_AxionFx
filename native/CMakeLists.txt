@@ -5,5 +5,9 @@ file(GLOB SRC_FILES "*.cpp")
 add_library(axionfx SHARED ${SRC_FILES})
 
 find_library(log-lib log)
-target_include_directories(axionfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_include_directories(axionfx PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
 target_link_libraries(axionfx ${log-lib})
