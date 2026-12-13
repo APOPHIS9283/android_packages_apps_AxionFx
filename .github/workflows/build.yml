@@ -34,16 +34,18 @@ jobs:
       - name: Generate AIDL Audio Effect NDK Headers
         run: |
           set -e
-          mkdir -p aidl_src/android/hardware/audio/effect
-          mkdir -p aidl_src/android/media/audio/common
-          mkdir -p native/include aidl_out
+          mkdir -p aidl_src native/include aidl_out
 
-          # Fetch official AOSP AIDL tarballs from android.googlesource.com
-          curl -fsSL "https://android.googlesource.com/platform/hardware/interfaces/+archive/refs/heads/android14-release/audio/aidl/android/hardware/audio/effect.tar.gz" \
-            | tar -xz -C aidl_src/android/hardware/audio/effect
+          # Sparse-checkout only the required AIDL directories from AOSP
+          git clone --depth=1 --filter=blob:none --sparse \
+            -b android14-release \
+            https://android.googlesource.com/platform/hardware/interfaces aosp_hw
+          git -C aosp_hw sparse-checkout set \
+            audio/aidl/android/hardware/audio/effect \
+            media/aidl/android/media/audio/common
 
-          curl -fsSL "https://android.googlesource.com/platform/hardware/interfaces/+archive/refs/heads/android14-release/media/aidl/android/media/audio/common.tar.gz" \
-            | tar -xz -C aidl_src/android/media/audio/common
+          cp -r aosp_hw/audio/aidl/android aidl_src/
+          cp -r aosp_hw/media/aidl/android aidl_src/
 
           # Compile AIDL interfaces into C++ NDK headers inside native/include/
           AIDL_BIN="$ANDROID_HOME/build-tools/35.0.0/aidl"
