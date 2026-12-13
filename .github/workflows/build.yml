@@ -33,27 +33,28 @@ jobs:
 
       - name: Generate AIDL Audio Effect NDK Headers
         run: |
+          set -e
           mkdir -p aidl_src/android/hardware/audio/effect
           mkdir -p aidl_src/android/media/audio/common
-          mkdir -p native/include
+          mkdir -p native/include aidl_out
 
-          BASE_EFFECT="https://raw.githubusercontent.com/aosp-mirror/platform_hardware_interfaces/android14-release/audio/aidl/android/hardware/audio/effect"
-          BASE_COMMON="https://raw.githubusercontent.com/aosp-mirror/platform_system_hardware_interfaces/android14-release/media/aidl/android/media/audio/common"
+          # Fetch official AOSP AIDL tarballs from android.googlesource.com
+          curl -fsSL "https://android.googlesource.com/platform/hardware/interfaces/+archive/refs/heads/android14-release/audio/aidl/android/hardware/audio/effect.tar.gz" \
+            | tar -xz -C aidl_src/android/hardware/audio/effect
 
-          for F in IEffect.aidl IFactory.aidl Descriptor.aidl Parameter.aidl State.aidl CommandId.aidl Flags.aidl Range.aidl Capability.aidl DefaultExtension.aidl VendorExtension.aidl; do
-            curl -fsSL "$BASE_EFFECT/$F" -o "aidl_src/android/hardware/audio/effect/$F" || true
-          done
+          curl -fsSL "https://android.googlesource.com/platform/hardware/interfaces/+archive/refs/heads/android14-release/media/aidl/android/media/audio/common.tar.gz" \
+            | tar -xz -C aidl_src/android/media/audio/common
 
-          for F in AudioFormatDescription.aidl AudioFormatType.aidl PcmType.aidl AudioChannelLayout.aidl AudioConfig.aidl AudioConfigBase.aidl AudioDevice.aidl AudioDeviceDescription.aidl AudioDeviceType.aidl AudioDeviceAddress.aidl AudioEncapsulationMode.aidl AudioEncapsulationType.aidl AudioIoFlags.aidl AudioInputFlags.aidl AudioOutputFlags.aidl AudioMode.aidl AudioSource.aidl AudioStreamType.aidl AudioUsage.aidl AudioContentType.aidl AudioUuid.aidl Int.aidl Float.aidl Boolean.aidl Byte.aidl; do
-            curl -fsSL "$BASE_COMMON/$F" -o "aidl_src/android/media/audio/common/$F" || true
-          done
-
+          # Compile AIDL interfaces into C++ NDK headers inside native/include/
           AIDL_BIN="$ANDROID_HOME/build-tools/35.0.0/aidl"
-          find aidl_src -name "*.aidl" | xargs -r "$AIDL_BIN" \
+          find aidl_src -name "*.aidl" | xargs "$AIDL_BIN" \
             --lang=ndk \
             -I aidl_src \
             -h native/include \
             -o aidl_out
+
+          # Verify BnEffect.h was generated
+          test -f native/include/aidl/android/hardware/audio/effect/BnEffect.h
 
       - name: Build Release APK & Native Library
         run: gradle :app:assembleRelease
