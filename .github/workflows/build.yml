@@ -1,58 +1,21 @@
-name: Build AxionFx APK & Magisk Module
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ "lineage-23.2" ]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools build-tools;35.0.0 platforms;android-36'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Build Release APK & Native Library
-        run: gradle assembleRelease
-
-      - name: Sign APK
+- name: Package Magisk Module
         run: |
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          $ANDROID_HOME/build-tools/35.0.0/apksigner sign --ks debug.keystore --ks-pass pass:android --out AxionFx.apk app/build/outputs/apk/release/app-release-unsigned.apk
-
-      - name: Package Magisk Module
-        run: |
-          mkdir -p magisk_out/system/lib64/soundfx
+          mkdir -p magisk_out/system/vendor/lib64/soundfx
+          mkdir -p magisk_out/system/vendor/etc
           mkdir -p magisk_out/system/priv-app/AxionFx
           mkdir -p magisk_out/system/etc/permissions
 
-          cp app/build/intermediates/cmake/release/obj/arm64-v8a/*.so magisk_out/system/lib64/soundfx/
+          # Copy stripped arm64-v8a native library to vendor soundfx path
+          cp app/build/intermediates/cmake/release/obj/arm64-v8a/libaxionfx.so magisk_out/system/vendor/lib64/soundfx/
           cp AxionFx.apk magisk_out/system/priv-app/AxionFx/AxionFx.apk
 
           cat << 'EOF' > magisk_out/module.prop
           id=axionfx
-          name=AxionFx Audio Enhancement
-          version=v1.0
+          name=AxionFx Audio Enhancement (Pixel 9 Pro XL)
+          version=v1.0-komodo
           versionCode=1
           author=APOPHIS9283
-          description=AxionFx standalone app and soundfx Magisk module.
+          description=AxionFx DSP engine and system priv-app optimized for Pixel 9 Pro XL (komodo) AOSP ROMs.
           EOF
 
           cat << 'EOF' > magisk_out/system/etc/permissions/privapp-permissions-axionfx.xml
@@ -61,6 +24,7 @@ jobs:
               <privapp-permissions package="com.android.axion.axionfx">
                   <permission name="android.permission.MODIFY_AUDIO_SETTINGS" />
                   <permission name="android.permission.DUMP" />
+                  <permission name="android.permission.INTERACT_ACROSS_USERS" />
               </privapp-permissions>
           </permissions>
           EOF
@@ -68,25 +32,37 @@ jobs:
           cat << 'EOF' > magisk_out/post-fs-data.sh
           #!/system/bin/sh
           MODDIR=${0%/*}
+
+          # Set proper vendor SELinux contexts for Pixel 9 Pro XL audioserver / AIDL audio HAL
+          chcon -R u:object_r:vendor_file:s0 "$MODDIR/system/vendor"
+          chcon u:object_r:same_process_hal_file:s0 "$MODDIR/system/vendor/lib64/soundfx/libaxionfx.so"
+          chcon u:object_r:vendor_configs_file:s0 "$MODDIR/system/vendor/etc"
+
+          # Patch vendor audio_effects.xml dynamically at boot
           ORIG_XML="/vendor/etc/audio_effects.xml"
           [ ! -f "$ORIG_XML" ] && ORIG_XML="/system/etc/audio_effects.xml"
 
           if [ -f "$ORIG_XML" ]; then
-              mkdir -p "$MODDIR/system/vendor/etc"
               TARGET_XML="$MODDIR/system/vendor/etc/audio_effects.xml"
               cp -f "$ORIG_XML" "$TARGET_XML"
-              sed -i 's|</libraries>|    <library name="axionfx" path="libaxionfx.so"/>\n</libraries>|g' "$TARGET_XML"
-              sed -i 's|</effects>|    <effect name="axionfx" library="axionfx" uuid="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"/>\n</effects>|g' "$TARGET_XML"
+              chcon u:object_r:vendor_configs_file:s0 "$TARGET_XML"
+
+              # Inject library and effect entries if not already present
+              if ! grep -q "libaxionfx.so" "$TARGET_XML"; then
+                  sed -i 's|</libraries>|    <library name="axionfx" path="libaxionfx.so"/>\n</libraries>|g' "$TARGET_XML"
+              fi
+              if ! grep -q 'name="axionfx"' "$TARGET_XML"; then
+                  # Ensure UUID matches EFFECT_UUID in AxionFxEffect.cpp / AxionFxManager.kt
+                  sed -i 's|</effects>|    <effect name="axionfx" library="axionfx" uuid="08e321a0-7f4b-11ee-b962-0242ac120002"/>\n</effects>|g' "$TARGET_XML"
+              fi
           fi
           EOF
-          chmod +x magisk_out/post-fs-data.sh
+          chmod 0755 magisk_out/post-fs-data.sh
 
-          cd magisk_out && zip -r9 ../AxionFx-Magisk.zip *
+          # Disable Pixel stock audio post-processing conflicts if needed (optional safe defaults)
+          cat << 'EOF' > magisk_out/system.prop
+          ro.vendor.audio.sfx.audiophiletuning=false
+          vendor.audio.offload.track.enable=false
+          EOF
 
-      - name: Upload Magisk Module & APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AxionFx-Build
-          path: |
-            AxionFx-Magisk.zip
-            AxionFx.apk
+          cd magisk_out && zip -r9 ../AxionFx-Pixel9ProXL-Magisk.zip *
