@@ -5,9 +5,14 @@ file(GLOB SRC_FILES "*.cpp")
 add_library(axionfx SHARED ${SRC_FILES})
 
 find_library(log-lib log)
+find_library(binder-ndk-lib binder_ndk)
 
 target_include_directories(axionfx PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-target_link_libraries(axionfx ${log-lib})
+
+target_link_libraries(axionfx
+    ${log-lib}
+    ${binder-ndk-lib}
+)
