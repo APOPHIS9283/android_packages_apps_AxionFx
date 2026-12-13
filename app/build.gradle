@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android' // Keep if src/ contains .kt files
+}
+
+android {
+    namespace 'com.axion.fx' // Match the package name in app/AndroidManifest.xml
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.axion.fx"
+        minSdk 31
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../native/CMakeLists.txt"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
