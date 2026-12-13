@@ -1,9 +1,11 @@
 name: Build AxionFx APK & Magisk Module
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ "lineage-23.2" ]
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -22,7 +24,7 @@ jobs:
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools build-tools;35.0.0 platforms;android-36'
+          packages: 'platforms;android-36 build-tools;35.0.0 ndk;27.0.12077973 cmake;3.22.1'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -30,80 +32,61 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Release APK & Native Library
-        run: gradle assembleRelease
+        run: gradle :app:assembleRelease
 
       - name: Sign APK
         run: |
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          $ANDROID_HOME/build-tools/35.0.0/apksigner sign --ks debug.keystore --ks-pass pass:android --out AxionFx.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          APK_UNSIGNED=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          keytool -genkey -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias axionfx -storepass android -keypass android \
+            -dname "CN=AxionFx, OU=Android, O=Axion, L=Unknown, S=Unknown, C=US"
+          $ANDROID_HOME/build-tools/35.0.0/zipalign -v -p 4 "$APK_UNSIGNED" AxionFx-aligned.apk
+          $ANDROID_HOME/build-tools/35.0.0/apksigner sign --ks release.jks --ks-pass pass:android \
+            --key-pass pass:android --out AxionFx.apk AxionFx-aligned.apk
 
       - name: Package Magisk Module
         run: |
-          mkdir -p magisk_out/system/vendor/lib64/soundfx
-          mkdir -p magisk_out/system/vendor/etc
-          mkdir -p magisk_out/system/priv-app/AxionFx
-          mkdir -p magisk_out/system/etc/permissions
+          mkdir -p magisk_build/META-INF/com/google/android
+          mkdir -p magisk_build/system/priv-app/AxionFx
+          mkdir -p magisk_build/system/etc/permissions
+          mkdir -p magisk_build/system/lib64/soundfx
 
-          cp app/build/intermediates/cmake/release/obj/arm64-v8a/libaxionfx.so magisk_out/system/vendor/lib64/soundfx/
-          cp AxionFx.apk magisk_out/system/priv-app/AxionFx/AxionFx.apk
+          # Copy signed APK and priv-app permissions
+          cp AxionFx.apk magisk_build/system/priv-app/AxionFx/AxionFx.apk
+          if [ -f app/privapp-permissions-axionfx.xml ]; then
+            cp app/privapp-permissions-axionfx.xml magisk_build/system/etc/permissions/
+          fi
 
-          cat << 'EOF' > magisk_out/module.prop
+          # Copy compiled native audio effect library (.so)
+          SO_FILE=$(find app/build/intermediates/cmake/release/obj/arm64-v8a -name "*.so" | head -n 1)
+          if [ -n "$SO_FILE" ]; then
+            cp "$SO_FILE" magisk_build/system/lib64/soundfx/
+          fi
+
+          # Create Magisk module.prop
+          cat << 'EOF' > magisk_build/module.prop
           id=axionfx
-          name=AxionFx Audio Enhancement (Pixel 9 Pro XL)
-          version=v1.0-komodo
+          name=AxionFx Audio Effect
+          version=v1.0
           versionCode=1
           author=APOPHIS9283
-          description=AxionFx DSP engine and system priv-app optimized for Pixel 9 Pro XL (komodo) AOSP ROMs.
+          description=AxionFx DSP Audio Effect Engine & App
           EOF
 
-          cat << 'EOF' > magisk_out/system/etc/permissions/privapp-permissions-axionfx.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <permissions>
-              <privapp-permissions package="com.android.axion.axionfx">
-                  <permission name="android.permission.MODIFY_AUDIO_SETTINGS" />
-                  <permission name="android.permission.DUMP" />
-                  <permission name="android.permission.INTERACT_ACROSS_USERS" />
-              </privapp-permissions>
-          </permissions>
-          EOF
+          # Create Magisk update-binary & updater-script
+          curl -fsSL https://raw.githubusercontent.com/topjohnwu/Magisk/master/scripts/module_installer.sh \
+            -o magisk_build/META-INF/com/google/android/update-binary
+          echo "#MAGISK" > magisk_build/META-INF/com/google/android/updater-script
 
-          cat << 'EOF' > magisk_out/post-fs-data.sh
-          #!/system/bin/sh
-          MODDIR=${0%/*}
-
-          chcon -R u:object_r:vendor_file:s0 "$MODDIR/system/vendor"
-          chcon u:object_r:same_process_hal_file:s0 "$MODDIR/system/vendor/lib64/soundfx/libaxionfx.so"
-          chcon u:object_r:vendor_configs_file:s0 "$MODDIR/system/vendor/etc"
-
-          ORIG_XML="/vendor/etc/audio_effects.xml"
-          [ ! -f "$ORIG_XML" ] && ORIG_XML="/system/etc/audio_effects.xml"
-
-          if [ -f "$ORIG_XML" ]; then
-              TARGET_XML="$MODDIR/system/vendor/etc/audio_effects.xml"
-              cp -f "$ORIG_XML" "$TARGET_XML"
-              chcon u:object_r:vendor_configs_file:s0 "$TARGET_XML"
-
-              if ! grep -q "libaxionfx.so" "$TARGET_XML"; then
-                  sed -i 's|</libraries>|    <library name="axionfx" path="libaxionfx.so"/>\n</libraries>|g' "$TARGET_XML"
-              fi
-              if ! grep -q 'name="axionfx"' "$TARGET_XML"; then
-                  sed -i 's|</effects>|    <effect name="axionfx" library="axionfx" uuid="08e321a0-7f4b-11ee-b962-0242ac120002"/>\n</effects>|g' "$TARGET_XML"
-              fi
-          fi
-          EOF
-          chmod 0755 magisk_out/post-fs-data.sh
-
-          cat << 'EOF' > magisk_out/system.prop
-          ro.vendor.audio.sfx.audiophiletuning=false
-          vendor.audio.offload.track.enable=false
-          EOF
-
-          cd magisk_out && zip -r9 ../AxionFx-Pixel9ProXL-Magisk.zip *
+          # Zip the Magisk module
+          cd magisk_build
+          zip -r9 ../AxionFx-Magisk.zip .
+          cd ..
 
       - name: Upload Magisk Module & APK
         uses: actions/upload-artifact@v4
         with:
-          name: AxionFx-Build
+          name: AxionFx-Release
           path: |
-            AxionFx-Pixel9ProXL-Magisk.zip
             AxionFx.apk
+            AxionFx-Magisk.zip
