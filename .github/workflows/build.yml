@@ -1,0 +1,60 @@
+name: Build AxionFx APK & Magisk Module
+
+on:
+  workflow_dispatch: # Adds a manual "Run workflow" button in the Actions tab
+  push:
+    branches: [ "lineage-23.2" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"
+
+      - name: Generate Gradle Wrapper
+        run: gradle wrapper --gradle-version 8.9
+
+      - name: Build Release APK & Native Library
+        run: ./gradlew assembleRelease
+
+      - name: Package Magisk Module
+        run: |
+          mkdir -p magisk_out/system/lib64/soundfx
+          mkdir -p magisk_out/system/priv-app/AxionFx
+          mkdir -p magisk_out/system/etc/permissions
+
+          cp app/build/intermediates/cmake/release/obj/arm64-v8a/*.so magisk_out/system/lib64/soundfx/
+          cp app/build/outputs/apk/release/*.apk magisk_out/system/priv-app/AxionFx/AxionFx.apk
+
+          cat << 'EOF' > magisk_out/module.prop
+          id=axionfx
+          name=AxionFx Audio Enhancement
+          version=v1.0
+          versionCode=1
+          author=APOPHIS9283
+          description=AxionFx standalone app and soundfx Magisk module.
+          EOF
+
+          cd magisk_out && zip -r9 ../AxionFx-Magisk.zip *
+
+      - name: Upload Magisk Module & APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AxionFx-Build
+          path: |
+            AxionFx-Magisk.zip
+            app/build/outputs/apk/release/*.apk
