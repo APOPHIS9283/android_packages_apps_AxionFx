@@ -58,7 +58,7 @@ jobs:
           cat << 'EOF' > magisk_out/system/etc/permissions/privapp-permissions-axionfx.xml
           <?xml version="1.0" encoding="utf-8"?>
           <permissions>
-              <privapp-permissions package="com.axion.fx">
+              <privapp-permissions package="com.android.axion.axionfx">
                   <permission name="android.permission.MODIFY_AUDIO_SETTINGS" />
                   <permission name="android.permission.DUMP" />
               </privapp-permissions>
