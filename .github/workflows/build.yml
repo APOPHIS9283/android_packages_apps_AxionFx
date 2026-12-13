@@ -1,68 +1,58 @@
-- name: Package Magisk Module
-        run: |
-          mkdir -p magisk_out/system/vendor/lib64/soundfx
-          mkdir -p magisk_out/system/vendor/etc
-          mkdir -p magisk_out/system/priv-app/AxionFx
-          mkdir -p magisk_out/system/etc/permissions
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
 
-          # Copy stripped arm64-v8a native library to vendor soundfx path
-          cp app/build/intermediates/cmake/release/obj/arm64-v8a/libaxionfx.so magisk_out/system/vendor/lib64/soundfx/
-          cp AxionFx.apk magisk_out/system/priv-app/AxionFx/AxionFx.apk
+android {
+    namespace 'com.android.axion.axionfx'
+    compileSdk 36
 
-          cat << 'EOF' > magisk_out/module.prop
-          id=axionfx
-          name=AxionFx Audio Enhancement (Pixel 9 Pro XL)
-          version=v1.0-komodo
-          versionCode=1
-          author=APOPHIS9283
-          description=AxionFx DSP engine and system priv-app optimized for Pixel 9 Pro XL (komodo) AOSP ROMs.
-          EOF
+    defaultConfig {
+        applicationId "com.android.axion.axionfx"
+        minSdk 34
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
 
-          cat << 'EOF' > magisk_out/system/etc/permissions/privapp-permissions-axionfx.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <permissions>
-              <privapp-permissions package="com.android.axion.axionfx">
-                  <permission name="android.permission.MODIFY_AUDIO_SETTINGS" />
-                  <permission name="android.permission.DUMP" />
-                  <permission name="android.permission.INTERACT_ACROSS_USERS" />
-              </privapp-permissions>
-          </permissions>
-          EOF
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
 
-          cat << 'EOF' > magisk_out/post-fs-data.sh
-          #!/system/bin/sh
-          MODDIR=${0%/*}
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
 
-          # Set proper vendor SELinux contexts for Pixel 9 Pro XL audioserver / AIDL audio HAL
-          chcon -R u:object_r:vendor_file:s0 "$MODDIR/system/vendor"
-          chcon u:object_r:same_process_hal_file:s0 "$MODDIR/system/vendor/lib64/soundfx/libaxionfx.so"
-          chcon u:object_r:vendor_configs_file:s0 "$MODDIR/system/vendor/etc"
+    kotlinOptions {
+        jvmTarget = '17'
+    }
 
-          # Patch vendor audio_effects.xml dynamically at boot
-          ORIG_XML="/vendor/etc/audio_effects.xml"
-          [ ! -f "$ORIG_XML" ] && ORIG_XML="/system/etc/audio_effects.xml"
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['src/res']
+        }
+    }
 
-          if [ -f "$ORIG_XML" ]; then
-              TARGET_XML="$MODDIR/system/vendor/etc/audio_effects.xml"
-              cp -f "$ORIG_XML" "$TARGET_XML"
-              chcon u:object_r:vendor_configs_file:s0 "$TARGET_XML"
+    externalNativeBuild {
+        cmake {
+            path "../native/CMakeLists.txt"
+        }
+    }
 
-              # Inject library and effect entries if not already present
-              if ! grep -q "libaxionfx.so" "$TARGET_XML"; then
-                  sed -i 's|</libraries>|    <library name="axionfx" path="libaxionfx.so"/>\n</libraries>|g' "$TARGET_XML"
-              fi
-              if ! grep -q 'name="axionfx"' "$TARGET_XML"; then
-                  # Ensure UUID matches EFFECT_UUID in AxionFxEffect.cpp / AxionFxManager.kt
-                  sed -i 's|</effects>|    <effect name="axionfx" library="axionfx" uuid="08e321a0-7f4b-11ee-b962-0242ac120002"/>\n</effects>|g' "$TARGET_XML"
-              fi
-          fi
-          EOF
-          chmod 0755 magisk_out/post-fs-data.sh
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
 
-          # Disable Pixel stock audio post-processing conflicts if needed (optional safe defaults)
-          cat << 'EOF' > magisk_out/system.prop
-          ro.vendor.audio.sfx.audiophiletuning=false
-          vendor.audio.offload.track.enable=false
-          EOF
-
-          cd magisk_out && zip -r9 ../AxionFx-Pixel9ProXL-Magisk.zip *
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
