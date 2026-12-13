@@ -21,9 +21,8 @@ jobs:
 
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
-
-      - name: Install NDK and CMake
-        run: sdkmanager "ndk;27.1.12297006" "cmake;3.22.1" "build-tools;35.0.0"
+        with:
+          packages: 'platform-tools build-tools;35.0.0 platforms;android-35 ndk;27.1.12297006 cmake;3.22.1'
 
       - name: Generate Gradle Wrapper
         run: gradle wrapper --gradle-version 8.9
@@ -75,17 +74,4 @@ jobs:
               TARGET_XML="$MODDIR/system/vendor/etc/audio_effects.xml"
               cp -f "$ORIG_XML" "$TARGET_XML"
               sed -i 's|</libraries>|    <library name="axionfx" path="libaxionfx.so"/>\n</libraries>|g' "$TARGET_XML"
-              sed -i 's|</effects>|    <effect name="axionfx" library="axionfx" uuid="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"/>\n</effects>|g' "$TARGET_XML"
-          fi
-          EOF
-          chmod +x magisk_out/post-fs-data.sh
-
-          cd magisk_out && zip -r9 ../AxionFx-Magisk.zip *
-
-      - name: Upload Magisk Module & APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AxionFx-Build
-          path: |
-            AxionFx-Magisk.zip
-            AxionFx.apk
+              sed -i 's|</effects>|    <effect name="axionfx" library="axionfx" uuid="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"/>\n</effects
